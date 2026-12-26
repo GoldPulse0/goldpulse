@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GoldPulse — Live XAU/USD & PKR</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><circle cx='32' cy='32' r='30' fill='%23e6bd5c'/><text x='32' y='45' font-size='36' font-family='Georgia' font-weight='bold' text-anchor='middle' fill='%23151008'>G</text></svg>">
   <style>
     :root, [data-theme="dark"] {
       --bg: #3d0f08; --bg-grad: #3d0f08; --card: #4d160c; --card-2: #5c1d0f;
@@ -666,5 +667,171 @@
     }
     feed(); setInterval(feed, 2000);
   </script>
+<!-- GoldPulse assistant: rule-based, answers only from /api/snapshot -->
+<style>
+  #gp-bot { position: fixed; right: 20px; bottom: 20px; z-index: 90; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  #gp-bot button { font: inherit; cursor: pointer; }
+  #gp-bot button:focus-visible, #gp-bot input:focus-visible { outline: 2px solid #e6bd5c; outline-offset: 2px; }
+  #gp-fab { position: relative; z-index: 2; width: 60px; height: 60px; border-radius: 50%; border: 1px solid #fff0bd; background: linear-gradient(135deg, #c8982f, #fff0bd 50%, #c8982f); color: #1b1200; font-weight: 700 !important; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+  #gp-head { position: absolute; right: 7px; bottom: 62px; width: 46px; height: 36px; border-radius: 16px 16px 12px 12px; background: #15171c; border: 2px solid #e6bd5c; display: flex; align-items: center; justify-content: center; gap: 8px; pointer-events: none; animation: gp-peek 9s ease-in-out infinite; }
+  #gp-head::before { content: ""; position: absolute; top: -11px; left: 50%; width: 2px; height: 9px; background: #e6bd5c; }
+  #gp-head::after { content: ""; position: absolute; top: -16px; left: calc(50% - 3px); width: 8px; height: 8px; border-radius: 50%; background: #2ebd85; }
+  #gp-head i { width: 8px; height: 10px; border-radius: 50%; background: #fff0bd; box-shadow: 0 0 6px #e6bd5c; animation: gp-blink 3.2s infinite; }
+  @keyframes gp-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+  @keyframes gp-peek { 0%, 70%, 100% { opacity: 1; transform: translateY(0) scale(1); } 78%, 90% { opacity: 0; transform: translateY(36px) scale(.6); } }
+  #gp-panel { position: absolute; right: 0; bottom: 74px; width: min(340px, calc(100vw - 40px)); height: min(460px, calc(100vh - 120px)); display: flex; flex-direction: column; background: var(--card, #15171c); color: var(--text, #e9e6df); border: 1px solid var(--border, #2a2e37); border-radius: 14px; box-shadow: 0 18px 50px rgba(0,0,0,.5); overflow: hidden; }
+  #gp-panel[hidden] { display: none; }
+  #gp-bot.open #gp-head { display: none; }
+  #gp-top { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 2px solid #c8982f; font-weight: 700; }
+  #gp-close { background: none; border: 0; color: inherit; font-size: 20px !important; }
+  #gp-log { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  #gp-log p { margin: 0; max-width: 88%; padding: 8px 11px; border-radius: 12px; white-space: pre-line; overflow-wrap: anywhere; border: 1px solid var(--border, #2a2e37); align-self: flex-start; }
+  #gp-log p.me { align-self: flex-end; background: #e6bd5c; border-color: #e6bd5c; color: #1b1200; }
+  #gp-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px 8px; }
+  #gp-chips button { background: transparent; color: inherit; border: 1px solid #c8982f; border-radius: 99px; padding: 3px 10px; font-size: 12px !important; }
+  #gp-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border, #2a2e37); }
+  #gp-input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border, #2a2e37); background: var(--bg, #0c0d10); color: inherit; }
+  #gp-send { background: #c8982f; border: 0; border-radius: 8px; padding: 0 14px; color: #1b1200; }
+</style>
+<div id="gp-bot">
+  <div id="gp-panel" role="dialog" aria-label="GoldPulse assistant" hidden>
+    <div id="gp-top"><span>GoldPulse Assistant</span><button type="button" id="gp-close" aria-label="Close chat">×</button></div>
+    <div id="gp-log" aria-live="polite"></div>
+    <div id="gp-chips"></div>
+    <form id="gp-form"><input id="gp-input" maxlength="200" autocomplete="off" placeholder="Type your question..." aria-label="Your question"><button id="gp-send">Send</button></form>
+  </div>
+  <div id="gp-head" aria-hidden="true"><i></i><i></i></div>
+  <button type="button" id="gp-fab" aria-label="Open chat" aria-expanded="false">Chat</button>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const log = $("gp-log"), panel = $("gp-panel");
+  const say = (text, me) => {
+    const p = document.createElement("p");
+    if (me) p.className = "me";
+    p.textContent = text;
+    log.appendChild(p);
+    log.scrollTop = log.scrollHeight;
+  };
+  const fmt = n => Number(n).toLocaleString("en-US", { maximumFractionDigits: 2 });
+
+  async function reply(q) {
+    const s = q.toLowerCase();
+    const ur = /\b(kya|kia|hai|hain|ka|ki|ke|kitna|kitne|kitni|batao|bta|btao|aaj|abhi|khabar|sona|mujhe|karo|kro|chahiye|salam|shukriya)\b/.test(s);
+    const t = (en, u) => ur ? u : en;
+    if (/\b(hi|hello|hey|salam|assalam)\b/.test(s)) return t("Hello! Ask me about the gold price, tola rate, news or events.", "Salam! Gold price, tola rate, khabar ya events ke bare mein poochein.");
+    if (/\b(buy|sell|invest|khareed|kharid|bech|predict|forecast|will)/.test(s)) return t("I can't give buy or sell advice or predict prices. I can show the latest price, news and upcoming events so you can decide.", "Main khareedne ya bechne ka mashwara ya price prediction nahi de sakta. Latest price, khabar aur events dikha sakta hoon.");
+    let data;
+    try {
+      const r = await fetch("/api/snapshot", { cache: "no-store" });
+      if (!r.ok) throw new Error();
+      data = await r.json();
+    } catch {
+      return t("I can't reach the server. Check that Docker is running, then try again.", "Server se rabta nahi ho raha. Docker chal raha hai check karein, phir dobara poochein.");
+    }
+    if (/news|khabar|headline/.test(s)) {
+      const n = (data.news || []).slice(0, 3);
+      return n.length ? n.map(x => `• ${x.headline} (${x.source}, ${x.sentiment})`).join("\n") : t("No verified gold news yet.", "Abhi koi verified gold news nahi hai.");
+    }
+    if (/event|calendar|cpi|nfp|fomc|payroll/.test(s)) {
+      const e = (data.events || []).slice(0, 4);
+      return e.length ? e.map(x => `• ${x.event}: ${x.event_time} (${x.impact})`).join("\n") : t("No upcoming events in the calendar.", "Calendar mein koi upcoming event nahi.");
+    }
+    if (/alert/.test(s)) {
+      const a = data.alerts || [];
+      return a.length ? a.map(x => `• ${x.message}`).join("\n") : t("No price alerts. An alert appears when gold moves more than 1% in an hour.", "Koi alert nahi. Gold 1 ghante mein 1% se zyada hile to alert aata hai.");
+    }
+    if (/price|rate|gold|sona|sone|tola|gram|ounce|pkr|rupee|change|trend/.test(s)) {
+      const p = (data.prices || [])[0];
+      if (!p) return t("No price yet. Please wait for the next update.", "Abhi price nahi aaya. Agle update ka intezar karein.");
+      const fx = parseFloat($("usd-pkr").value) || 0;
+      const unit = /tola/.test(s) ? ["tola", 11.6638038] : /gram/.test(s) ? ["gram", 1] : ["ounce", 31.1034768];
+      const m = s.match(/(\d+(?:\.\d+)?)\s*(tola|gram|ounce)/);
+      const qty = m ? Number(m[1]) : 1;
+      const usd = Number(p.price) * unit[1] / 31.1034768 * qty;
+      const when = new Date(p.recorded_at).toLocaleString("en-GB", { timeZone: "Asia/Karachi" });
+      return `${qty} ${unit[0]}: $${fmt(usd)}` + (fx ? ` = Rs ${fmt(usd * fx)}` : "") +
+        `\n${t("Change", "Tabdeeli")}: ${p.change_pct}% (${p.direction})` +
+        `\n${t("Updated", "Update")}: ${when} PKT` +
+        `\n${t("Uses your USD/PKR rate. Local shop rates can differ.", "Aap ka USD/PKR rate use hua hai. Bazar ka rate mukhtalif ho sakta hai.")}`;
+    }
+    return t("I can answer: price (ounce, gram, tola), news, events and alerts.", "Main yeh bata sakta hoon: price (ounce, gram, tola), khabar, events aur alerts.");
+  }
+
+  async function ask(q) {
+    say(q, true);
+    say(await reply(q));
+  }
+  function toggle(open) {
+    panel.hidden = !open;
+    $("gp-bot").classList.toggle("open", open);
+    $("gp-fab").setAttribute("aria-expanded", open);
+    if (open) { if (!log.children.length) say("I'm GoldPulse Assistant for quick info."); $("gp-input").focus(); }
+  }
+  ["1 tola rate", "Gold price", "Latest news", "Events", "Alerts"].forEach(label => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = label; b.onclick = () => ask(label);
+    $("gp-chips").appendChild(b);
+  });
+  $("gp-fab").onclick = () => toggle(panel.hidden);
+  $("gp-close").onclick = () => toggle(false);
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !panel.hidden) toggle(false); });
+  $("gp-form").onsubmit = e => {
+    e.preventDefault();
+    const q = $("gp-input").value.trim();
+    if (!q) return;
+    $("gp-input").value = "";
+    ask(q);
+  };
+})();
+</script>
+<!-- decorative trading backdrop: not real market data -->
+<style>
+  #gp-bg { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; opacity: 0; transition: opacity 2s ease; }
+  #gp-bg.show { opacity: .42; }
+  [data-theme="light"] #gp-bg.show { opacity: .14; }
+  [data-theme="dark"] .card, [data-theme="dark"] .stats-grid .card:nth-child(n), [data-theme="dark"] .toolbar, [data-theme="dark"] .tape { background: rgba(21,23,28,.84); }
+</style>
+<canvas id="gp-bg" aria-hidden="true"></canvas>
+<script>
+(() => {
+  const c = document.getElementById("gp-bg"), x = c.getContext("2d");
+  const cyan = "#35d6f0", pink = "#ff5c8a";
+  function draw() {
+    const w = c.width = innerWidth, h = c.height = innerHeight;
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const glow = (color, blur) => { x.shadowColor = color; x.shadowBlur = blur; x.strokeStyle = x.fillStyle = color; };
+    [[w * .12, h * .05, cyan], [w * .9, h * .25, pink], [w * .5, h, "#3a4bd8"]].forEach(([gx, gy, color]) => {
+      const g = x.createRadialGradient(gx, gy, 0, gx, gy, w * .45);
+      g.addColorStop(0, color + "55"); g.addColorStop(1, color + "00");
+      x.fillStyle = g; x.fillRect(0, 0, w, h);
+    });
+    x.lineWidth = 3; glow(cyan, 18);
+    [[.02, .12, .26, .03], [.34, .02, .52, .1], [.7, .13, .97, .04]].forEach(([a, b, d, e]) => { x.beginPath(); x.moveTo(a * w, b * h); x.lineTo(d * w, e * h); x.stroke(); });
+    let y = h * .68;
+    const avg = [];
+    for (let px = 10; px < w; px += 16) {
+      const next = Math.max(h * .14, Math.min(h * .82, y + (rnd() - .54) * h * .09));
+      glow(next < y ? cyan : pink, 8);
+      x.fillRect(px + 3, Math.min(y, next) - rnd() * 22, 1.5, Math.abs(next - y) + rnd() * 40);
+      x.fillRect(px, Math.min(y, next), 8, Math.max(3, Math.abs(next - y)));
+      const v = rnd() * h * .12;
+      x.globalAlpha = .55; x.fillRect(px, h - v, 8, v); x.globalAlpha = 1;
+      avg.push([px, (y + next) / 2 + 30]);
+      y = next;
+    }
+    glow(pink, 10); x.lineWidth = 1.5; x.beginPath();
+    avg.forEach(([px, py], i) => i ? x.lineTo(px, py) : x.moveTo(px, py));
+    x.stroke();
+  }
+  draw();
+  addEventListener("resize", draw);
+  const wait = setInterval(() => {
+    if (!document.querySelector(".intro")) { c.classList.add("show"); clearInterval(wait); }
+  }, 200);
+})();
+</script>
 </body>
 </html>
