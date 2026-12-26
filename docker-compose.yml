@@ -1,0 +1,93 @@
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "5m", max-file: "2"}
+
+x-db: &db
+  POSTGRES_DB: ${POSTGRES_DB:-goldpulse}
+  POSTGRES_USER: ${POSTGRES_USER:-golduser}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-goldpass}
+
+services:
+  postgres:
+    <<: *common
+    image: postgres:16-alpine
+    environment: *db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      retries: 30
+  redis:
+    <<: *common
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+  rabbitmq:
+    <<: *common
+    image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq
+    ports: ["127.0.0.1:15672:15672"]
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+  ingestor:
+    <<: *common
+    build: ./ingestor
+    env_file: [.env]
+    environment: *db
+    volumes: [staging:/staging, ./staging/inbox:/staging/inbox]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+  worker:
+    <<: *common
+    build: ./worker
+    environment:
+      <<: *db
+      DEMO_DELAY: ${DEMO_DELAY:-0}
+    volumes: [staging:/staging]
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+  api:
+    <<: *common
+    build: ./api
+    environment: *db
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+  gold-ui:
+    <<: *common
+    build: ./gold-ui
+    ports: ["8080:80"]
+    depends_on: [api]
+  pushgateway:
+    <<: *common
+    image: prom/pushgateway:v1.9.0
+  prometheus:
+    <<: *common
+    image: prom/prometheus:v2.53.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2h"]
+    ports: ["9090:9090"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+  grafana:
+    <<: *common
+    image: grafana/grafana:11.1.0
+    ports: ["3000:3000"]
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  pgdata:
+  rabbitdata:
+  staging:
