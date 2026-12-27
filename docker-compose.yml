@@ -7,7 +7,7 @@ x-common: &common
 x-db: &db
   POSTGRES_DB: ${POSTGRES_DB:-goldpulse}
   POSTGRES_USER: ${POSTGRES_USER:-golduser}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-goldpass}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
 
 services:
   postgres:
