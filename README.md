@@ -87,4 +87,4 @@ docker compose exec rabbitmq rabbitmqctl list_queues name messages
 ## Team
 
 - Nawal Fatima (2025 AI 262)
-- Tayyaba
+- Tayyaba Maqsood (2025-AI-266)
